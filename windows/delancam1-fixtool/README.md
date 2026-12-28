@@ -1,6 +1,6 @@
 # DelanCam1 Fix Tool (Windows)
 
-Current version: **2.1.2**. The version number is shown in the title bar and
+Current version: **2.1.3**. The version number is shown in the title bar and
 the banner of the tool window and is written into `LOG.txt`, `README.txt` and
 `SUMMARY.txt` of every report, so a report can always be matched to the
 version that produced it.
@@ -137,8 +137,9 @@ There are two ways to undo, both one click:
 
 - run `UNDO.cmd` in that folder as administrator (right-click, "Run as
   administrator"), or
-- run the tool again: when it finds an earlier repair on the Desktop it
-  offers `Press U to undo that repair` before collecting anything.
+- run the tool again: it always checks the PC first, and when that check
+  finds nothing to repair and an earlier repair exists on the Desktop, it
+  offers `Press U to undo that repair` at the end.
 
 Either way the registry goes back exactly to the state before the repair.
 After a successful undo the folder's `UNDO.cmd` is renamed to `UNDO-done.cmd`
@@ -193,7 +194,7 @@ verdict, the findings of the last detection pass and the repaired areas.
 
 Exit codes: 0 when the system is clean or the repairs were applied and
 verified; 2 when findings remain (not applied, or a manual step is needed);
-1 when the tool itself failed.
+1 when the tool itself failed. These codes are returned when the tool is started from a console that is already elevated; a double-clicked start hands over to a new elevated window and closes its own.
 
 ## How it works
 
