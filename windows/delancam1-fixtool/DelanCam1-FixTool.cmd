@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "DELAN_VERSION=2.0.0"
+set "DELAN_VERSION=2.1.1"
 title Delanclip DelanCam1 Fix Tool v%DELAN_VERSION%
 set "DELAN_SCRIPT=%~f0"
 set "DELAN_MODE=check"
@@ -807,6 +807,12 @@ function Test-CameraPresence {
     if (-not $script:DiagCollected -or $null -eq $script:Probe) { return }
     if (-not $script:Probe.Skipped -or $script:Probe.Skipped -like 'skipped by*') { return }
     if ($script:Probe.Skipped -like 'DelanCam1 was not found*') {
+        $unrecognized = @($script:unrecognizedUsb)
+        if ($unrecognized.Count -gt 0) {
+            $ids = @($unrecognized | ForEach-Object { $_.PNPDeviceID }) -join '; '
+            Add-Finding 'CAM' 'WARN' ('DelanCam1 is not among the camera devices Windows reports, and Windows lists a plugged-in USB device that failed to identify itself: ' + $ids) -Human 'Windows notices something plugged into a USB port but cannot recognize it, and DelanCam1 is missing. The camera is most likely connected but not answering. Unplug the camera for 10 minutes with the PC left on, plug it firmly into a rear USB port of the PC and run this tool again. If the result is the same, send the report ZIP to Delanclip Support.'
+            return
+        }
         Add-Finding 'CAM' 'WARN' 'DelanCam1 is not among the camera devices Windows reports.' -Human 'Windows does not see DelanCam1 at all. Check that the camera cable sits firmly in a rear USB port of the PC, try another rear port, then run this tool again. If it is still missing, send the report ZIP to Delanclip Support.'
         return
     }
@@ -3114,10 +3120,17 @@ Run-Step 'Restart state' {
 }
 
 $script:problemDevices = @()
+$script:unrecognizedUsb = @()
 Run-Step 'Problem devices' {
     $path = Join-Path $work 'problem-devices.txt'
     $script:problemDevices = @(Get-CimInstance Win32_PnPEntity | Where-Object {
         $_.ConfigManagerErrorCode -ne 0
+    })
+    # Windows files a USB device that fails enumeration (port reset, device
+    # or configuration descriptor request, set address) under the placeholder
+    # ID USB\VID_0000&PID_000x. The name is localized, the ID is not.
+    $script:unrecognizedUsb = @($script:problemDevices | Where-Object {
+        $_.PNPDeviceID -like 'USB\VID_0000&PID_000*'
     })
     if ($script:problemDevices.Count -eq 0) {
         'Windows reports no present PnP devices with a non-zero ConfigManagerErrorCode.' | Set-Content -LiteralPath $path -Encoding UTF8
@@ -3631,7 +3644,7 @@ Run-Step 'Driver-store conflict hints' {
 
 Run-Step 'Diagnostic summary' {
     $summary = New-Object System.Collections.Generic.List[string]
-    $summary.Add('Delanclip DelanCam1 Diagnostics - Summary')
+    $summary.Add('Delanclip DelanCam1 Fix Tool - Summary')
     $summary.Add("Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')")
     $summary.Add("Tool version: $script:toolVersion")
     if ($script:machineLine) {
@@ -3642,6 +3655,10 @@ Run-Step 'Diagnostic summary' {
 
     if ($script:delanCams.Count -eq 0) {
         $summary.Add('RESULT: DelanCam1 was not found by name among present camera devices.')
+        if ($script:unrecognizedUsb.Count -gt 0) {
+            $ids = @($script:unrecognizedUsb | ForEach-Object { $_.PNPDeviceID }) -join '; '
+            $summary.Add("REVIEW HIGH: Windows reports $($script:unrecognizedUsb.Count) USB device(s) that are plugged in but failed to identify themselves ($ids) while DelanCam1 is missing. If DelanCam1 is the device on that port, the camera is connected but does not answer on the USB bus: camera, cable or plug, not Windows settings. A later run that shows DelanCam1 on the same port number (usb-path.txt, LocationPaths) confirms it. See problem-devices.txt.")
+        }
         if ($script:allCameras.Count -gt 0) {
             $summary.Add('Other present camera devices are listed in camera-devices.txt with hardware IDs.')
         }

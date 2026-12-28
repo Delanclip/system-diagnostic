@@ -1,6 +1,6 @@
 # DelanCam1 Fix Tool (Windows)
 
-Current version: **2.0.0**. The version number is shown in the title bar and
+Current version: **2.1.1**. The version number is shown in the title bar and
 the banner of the tool window and is written into `LOG.txt`, `README.txt` and
 `SUMMARY.txt` of every report, so a report can always be matched to the
 version that produced it.
@@ -39,7 +39,11 @@ The tool checks and, in apply mode, repairs:
 Two situations are reported instead of repaired, because no registry change
 helps: DelanCam1 is not among the cameras Windows sees (check the cable and
 the USB port), or another program is holding the camera (the report names it;
-close it and run the tool again).
+close it and run the tool again). When the camera is missing and Windows lists a plugged-in USB
+device that failed to identify itself (`USB\VID_0000&PID_000x`), the tool
+says so on screen and in `SUMMARY.txt`: the camera is most likely connected
+but not answering on the USB bus, which points at the camera, its cable or
+plug, not at Windows settings.
 
 The stock entries in `Line 21 Decoder`, `Overlay Mixer`, `Overlay Mixer2` and
 `VBI Surface Allocator` have no `InprocServer32` on a normal Windows 10 or 11
