@@ -4350,6 +4350,16 @@ try {
 
     $needRestart = ($script:AppliedAreas.ContainsKey('B') -or $script:AppliedAreas.ContainsKey('C') -or $script:AppliedAreas.ContainsKey('D') -or $script:AppliedAreas.ContainsKey('E'))
     Write-NextSteps $needRestart
+    # Three or more damaged areas at once suggest wider damage in Windows.
+    # The in-place reinstall named here exists in Windows 11 only.
+    $isWin11 = $false
+    try { $isWin11 = ([Environment]::OSVersion.Version.Build -ge 22000) } catch {}
+    if ($n -ge 3 -and $isWin11) {
+        Write-Screen ''
+        Write-Screen 'Your Windows had several damaged video settings. If problems come back, consider repairing Windows itself:' 'Red'
+        Write-Screen 'Settings > System > Recovery > Fix problems using Windows Update > Reinstall now.' 'Red'
+        Write-Screen 'It keeps your apps, files and settings.' 'Red'
+    }
     Write-Screen ''
     Write-ToolLog ('Backup, UNDO.cmd and the full log are in: ' + $backupDir)
     Write-ToolLog 'To undo: run UNDO.cmd in that folder as administrator, or run this tool again and press U.'
