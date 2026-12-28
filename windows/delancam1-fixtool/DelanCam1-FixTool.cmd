@@ -59,7 +59,7 @@ rem refuses to elevate such a script file directly ("This app has been blocked
 rem for your protection"), so the elevated process is cmd.exe itself with this
 rem file as its argument, and the mark is removed from this file first.
 set "DELAN_CMDARGS=/c ""%DELAN_SCRIPT%" %DELAN_RELAUNCH_ARGS%""
-"%DELAN_PS%" -NoProfile -ExecutionPolicy Bypass -Command "try { Unblock-File -LiteralPath $env:DELAN_SCRIPT -ErrorAction Stop } catch {}; try { $p = Start-Process -FilePath 'cmd.exe' -ArgumentList $env:DELAN_CMDARGS -WorkingDirectory (Split-Path -Parent $env:DELAN_SCRIPT) -Verb RunAs -PassThru -Wait -ErrorAction Stop; if ($p -and $null -ne $p.ExitCode) { exit $p.ExitCode } else { exit 0 } } catch { exit 99 }"
+"%DELAN_PS%" -NoProfile -ExecutionPolicy Bypass -Command "try { Unblock-File -LiteralPath $env:DELAN_SCRIPT -ErrorAction Stop } catch {}; try { $p = Start-Process -FilePath 'cmd.exe' -ArgumentList $env:DELAN_CMDARGS -WorkingDirectory (Split-Path -Parent $env:DELAN_SCRIPT) -Verb RunAs -ErrorAction Stop; exit 0 } catch { exit 99 }"
 set "RC=%ERRORLEVEL%"
 if "%RC%"=="99" (
     echo.
@@ -70,10 +70,9 @@ if "%RC%"=="99" (
     set "DELAN_MODE=check"
     goto run
 )
-echo.
-echo Finished. Press any key to close this window.
-pause >nul
-exit /b %RC%
+rem The elevated window does the work and waits for a key at its end, so
+rem this first window closes at once instead of staying behind it.
+exit /b 0
 
 :run
 echo.

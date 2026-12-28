@@ -194,7 +194,7 @@ verdict, the findings of the last detection pass and the repaired areas.
 
 Exit codes: 0 when the system is clean or the repairs were applied and
 verified; 2 when findings remain (not applied, or a manual step is needed);
-1 when the tool itself failed.
+1 when the tool itself failed. These codes are returned when the tool is started from a console that is already elevated; a double-clicked start hands over to a new elevated window and closes its own.
 
 ## How it works
 
