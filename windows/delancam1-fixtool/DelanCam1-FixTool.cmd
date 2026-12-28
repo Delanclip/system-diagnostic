@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "DELAN_VERSION=2.1.2"
+set "DELAN_VERSION=2.1.3"
 title Delanclip DelanCam1 Fix Tool v%DELAN_VERSION%
 set "DELAN_SCRIPT=%~f0"
 set "DELAN_MODE=check"
@@ -239,6 +239,9 @@ function Add-Finding {
 
 function Add-Undo {
     param([string]$Command)
+    # One backup file restores every value of its key, so importing the
+    # same file once is enough however many values were changed.
+    if ($Command -like 'reg import *' -and $script:Undo.Contains($Command)) { return }
     $script:Undo.Add($Command)
 }
 

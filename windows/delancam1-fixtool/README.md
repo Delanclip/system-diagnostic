@@ -1,6 +1,6 @@
 # DelanCam1 Fix Tool (Windows)
 
-Current version: **2.1.2**. The version number is shown in the title bar and
+Current version: **2.1.3**. The version number is shown in the title bar and
 the banner of the tool window and is written into `LOG.txt`, `README.txt` and
 `SUMMARY.txt` of every report, so a report can always be matched to the
 version that produced it.
