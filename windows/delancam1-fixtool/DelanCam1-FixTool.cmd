@@ -56,7 +56,8 @@ echo the camera (Windows Camera, OBS, Teams, Discord, OpenTrack, AITrack).
 echo.
 echo Windows will now ask for permission to make changes. Please answer Yes.
 echo.
-pause
+echo Press any key to continue.
+pause >nul
 
 fltmc >nul 2>&1
 if %ERRORLEVEL%==0 goto run
@@ -84,9 +85,8 @@ if "%RC%"=="99" (
     goto run
 )
 echo.
-echo Finished. You can close this window.
-echo.
-pause
+echo Finished. Press any key to close this window.
+pause >nul
 exit /b %RC%
 
 :run
@@ -100,8 +100,10 @@ if "%RC%"=="1" (
     echo The tool could not finish.
     echo Please take a screenshot of this window and send it to Delanclip Support.
     echo.
-)
-pause
+rem "pause" prints its prompt in the Windows display language, so the tool
+rem prints its own English line and silences the built-in one.
+echo Press any key to close this window.
+pause >nul
 exit /b %RC%
 
 ### DELANCLIP_POWERSHELL ###
@@ -1380,12 +1382,12 @@ function Write-UndoScript {
     $lines.Add('fltmc >nul 2>&1')
     $lines.Add('if not %ERRORLEVEL%==0 (')
     $lines.Add('    echo Please right-click UNDO.cmd and choose "Run as administrator".')
-    $lines.Add('    if "%QUIET%"=="0" pause')
+    $lines.Add('    if "%QUIET%"=="0" (echo Press any key to close this window.& pause >nul)')
     $lines.Add('    exit /b 1')
     $lines.Add(')')
     $lines.Add('if "%QUIET%"=="0" (')
     $lines.Add('    echo Press any key to undo the repair, or close this window to keep it.')
-    $lines.Add('    pause')
+    $lines.Add('    pause >nul')
     $lines.Add(')')
     $lines.Add('cd /d "%~dp0"')
     $lines.Add('set "FAILED=0"')
@@ -1407,7 +1409,7 @@ function Write-UndoScript {
     $lines.Add(') else (')
     $lines.Add('    echo Done. Your previous settings are back. Restart Windows to finish.')
     $lines.Add(')')
-    $lines.Add('if "%QUIET%"=="0" pause')
+    $lines.Add('if "%QUIET%"=="0" (echo Press any key to close this window.& pause >nul)')
     $lines.Add('exit /b %FAILED%')
     $path = Join-Path $backupDir 'UNDO.cmd'
     [System.IO.File]::WriteAllText($path, (($lines -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
@@ -4372,7 +4374,7 @@ try {
 catch {
     $msg = $_.Exception.Message
     Write-Host ''
-    Write-Host ('Something went wrong: ' + $msg) -ForegroundColor Red
+    Write-Host 'Something went wrong. The details are in LOG.txt in the DELANCLIP folder on your Desktop.' -ForegroundColor Red
     try { Write-ToolLog ('ERROR: ' + $msg + ' at ' + $_.InvocationInfo.PositionMessage) } catch {}
     try { Complete-Run ('the tool failed: ' + $msg) } catch {}
     exit 1
