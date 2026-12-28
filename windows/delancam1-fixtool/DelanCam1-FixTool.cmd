@@ -1204,7 +1204,7 @@ function Test-DirectShow {
     if ($needPostCleanup) {
         $plan = @('for every logged-on user: reg export + reg delete HKU\<SID>\Software\Microsoft\ActiveMovie\devenum (DirectShow device cache)')
         foreach ($view in $views) { $plan += ($view.Regsvr + ' /s ' + $view.SysDir + '\{' + ($coreDlls -join ',') + '}') }
-        Add-Finding 'C-post' 'FIX' 'Clear each user''s DirectShow device cache and re-register the DirectShow core (quartz, qcap, qedit, qdv, devenum, ksproxy) in every view.' $plan {
+        Add-Finding 'C-post' 'FIX' -Step 'Refresh Windows video components' 'Clear each user''s DirectShow device cache and re-register the DirectShow core (quartz, qcap, qedit, qdv, devenum, ksproxy) in every view.' $plan {
             foreach ($h in (Get-UserHives)) {
                 if (-not $h.HiveLoaded) { continue }
                 $cache = 'HKU\' + $h.Sid + '\Software\Microsoft\ActiveMovie\devenum'
@@ -4340,10 +4340,13 @@ try {
     Write-Host ''
     Write-Host 'Repairing (up to 1 minute)...'
     $k = 0
+    # Every repair step gets a line, also a follow-up step that is not a
+    # problem of its own, so the window never sits silent while it works.
+    $stepTotal = @($fixes | Where-Object { $_.Human -or $_.Step }).Count
     foreach ($f in $fixes) {
         Write-ToolLog ('  ' + $f.Id + ': ' + $f.Text)
-        $showLine = [bool]$f.Human
-        if ($showLine) { $k++; Write-Host ('  {0,-50}' -f ('[' + $k + '/' + $n + '] ' + $f.Step)) -NoNewline }
+        $showLine = [bool]($f.Human -or $f.Step)
+        if ($showLine) { $k++; Write-Host ('  {0,-50}' -f ('[' + $k + '/' + $stepTotal + '] ' + $f.Step)) -NoNewline }
         $sw = [Diagnostics.Stopwatch]::StartNew()
         if ($showLine) { Start-Spinner }
         try {
