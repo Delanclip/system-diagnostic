@@ -225,6 +225,40 @@ function Write-Screen {
     Write-ToolLog ('>> ' + $Text)
 }
 
+function Start-Spinner {
+    # A turning bar at the cursor while a step works, so a still window is
+    # not mistaken for a hung tool. It runs on its own thread because the
+    # step blocks this one. If it cannot start, the step runs without it.
+    $script:SpinPs = $null
+    try {
+        $script:SpinState = [hashtable]::Synchronized(@{ Run = $true })
+        $script:SpinPs = [powershell]::Create()
+        [void]$script:SpinPs.AddScript({
+            param($state)
+            $bars = '|', '/', '-', '\'
+            $i = 0
+            while ($state.Run) {
+                try { [Console]::Write($bars[$i % 4] + [string][char]8) } catch {}
+                $i++
+                Start-Sleep -Milliseconds 120
+            }
+        }).AddArgument($script:SpinState)
+        try { [Console]::CursorVisible = $false } catch {}
+        $script:SpinHandle = $script:SpinPs.BeginInvoke()
+    }
+    catch { $script:SpinPs = $null }
+}
+
+function Stop-Spinner {
+    if ($script:SpinPs) {
+        try { $script:SpinState.Run = $false; [void]$script:SpinPs.EndInvoke($script:SpinHandle) } catch {}
+        try { $script:SpinPs.Dispose() } catch {}
+        $script:SpinPs = $null
+        try { [Console]::Write(' ' + [string][char]8) } catch {}
+    }
+    try { [Console]::CursorVisible = $true } catch {}
+}
+
 function Write-Section {
     param([string]$Title)
     Write-ToolLog ''
@@ -1343,7 +1377,8 @@ function Invoke-Detection {
         $i++
         $before = $script:Findings.Count
         if (-not $Quiet) { Write-Host ('  {0,-50}' -f ('[' + $i + '/' + $steps.Count + '] ' + $step.Label)) -NoNewline }
-        & $step.Run
+        if (-not $Quiet) { Start-Spinner }
+        try { & $step.Run } finally { if (-not $Quiet) { Stop-Spinner } }
         if (-not $Quiet) {
             $outcome = 'OK'
             $color = 'Green'
@@ -1568,15 +1603,17 @@ function Run-Step {
     $script:stepIndex++
     $label = "[{0,2}/{1}] {2}" -f $script:stepIndex, $script:stepTotal, $Name
     $percent = [math]::Min(100, [int](($script:stepIndex - 1) * 100 / $script:stepTotal))
-    try { Write-Progress -Activity 'Delanclip DelanCam1 Diagnostics' -Status $label -PercentComplete $percent } catch {}
     Write-Host ("  {0,-50}" -f $label) -NoNewline
     $sw = [Diagnostics.Stopwatch]::StartNew()
+    Start-Spinner
     try {
         & $Action
+        Stop-Spinner
         Write-Host ("done ({0,4:N1} s)" -f $sw.Elapsed.TotalSeconds) -ForegroundColor Green
         Write-ToolLog ('  ' + $label + ': done ({0:N1} s)' -f $sw.Elapsed.TotalSeconds)
     }
     catch {
+        Stop-Spinner
         Record-Error -Step $Name -Err $_
         Write-Host ("failed ({0,4:N1} s), see errors.txt" -f $sw.Elapsed.TotalSeconds) -ForegroundColor Yellow
         Write-ToolLog ('  ' + $label + ': FAILED: ' + $_.Exception.Message)
@@ -4228,7 +4265,7 @@ try {
 
     # ---- check -------------------------------------------------------------
     Write-Host ''
-    Write-Host 'Step 2 of 2: checking the Windows video setup...'
+    Write-Host 'Step 2 of 2: checking the Windows video setup (up to 1 minute)...'
     Invoke-Detection 'before'
     $screen = Get-ScreenFindings
     $fixes = @($script:Findings | Where-Object { $_.Severity -eq 'FIX' })
@@ -4309,18 +4346,22 @@ try {
     Write-Section 'APPLYING REPAIRS'
     Write-ToolLog ('  Backup folder: ' + $backupDir)
     Write-Host ''
-    Write-Host 'Repairing...'
+    Write-Host 'Repairing (up to 1 minute)...'
     $k = 0
     foreach ($f in $fixes) {
         Write-ToolLog ('  ' + $f.Id + ': ' + $f.Text)
         $showLine = [bool]$f.Human
         if ($showLine) { $k++; Write-Host ('  {0,-50}' -f ('[' + $k + '/' + $n + '] ' + $f.Step)) -NoNewline }
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        if ($showLine) { Start-Spinner }
         try {
             & $f.Action $f.Context
-            if ($showLine) { Write-Host 'done' -ForegroundColor Green }
+            Stop-Spinner
+            if ($showLine) { Write-Host ('done ({0,4:N1} s)' -f $sw.Elapsed.TotalSeconds) -ForegroundColor Green }
             Write-ToolLog ('>> ' + $f.Id + ': done')
         }
         catch {
+            Stop-Spinner
             $script:ApplyErrors++
             if ($showLine) { Write-Host 'FAILED' -ForegroundColor Red }
             Write-ToolLog ('    FAILED: ' + $_.Exception.Message)
@@ -4329,12 +4370,14 @@ try {
     Write-UndoScript
 
     Write-Host ''
-    Write-Host ('{0,-52}' -f 'Checking again') -NoNewline
-    Invoke-Detection 'after' -Quiet
+    Write-Host ('{0,-52}' -f 'Checking again (up to 1 minute)') -NoNewline
+    $swCheck = [Diagnostics.Stopwatch]::StartNew()
+    Start-Spinner
+    try { Invoke-Detection 'after' -Quiet } finally { Stop-Spinner }
     $after = Get-ScreenFindings
     $remaining = @($script:Findings | Where-Object { $_.Severity -eq 'FIX' })
     if ($remaining.Count -eq 0 -and $script:ApplyErrors -eq 0) {
-        Write-Host 'all clear' -ForegroundColor Green
+        Write-Host ('all clear ({0,4:N1} s)' -f $swCheck.Elapsed.TotalSeconds) -ForegroundColor Green
         Write-ToolLog '>> Verification: all clear'
         if ((Get-ProbeVerdict $script:Probe) -eq 'healthy' -and $verdict -eq 'broken') { Write-Screen 'The camera now delivers an MJPEG picture.' 'Green' }
     }
