@@ -232,8 +232,12 @@ function Add-Finding {
     # Severity: FIX (applied in apply mode), MANUAL (needs a person), WARN, INFO.
     # Text is the technical description (log). Human and Fix are the plain
     # sentences shown on screen; a finding without Human stays off the screen.
-    param([string]$Id, [string]$Severity, [string]$Text, [string[]]$Plan = @(), [scriptblock]$Action = $null, [hashtable]$Context = @{}, [string]$Human = '', [string]$Fix = '')
-    $script:Findings.Add([pscustomobject]@{ Id = $Id; Severity = $Severity; Text = $Text; Plan = $Plan; Action = $Action; Context = $Context; Human = $Human; Fix = $Fix })
+    param([string]$Id, [string]$Severity, [string]$Text, [string[]]$Plan = @(), [scriptblock]$Action = $null, [hashtable]$Context = @{}, [string]$Human = '', [string]$Fix = '', [string]$Title = '', [string]$Step = '')
+    # Title and Step are the short screen lines (problem and repair); Human
+    # and Fix are the full sentences, kept for the log and as a fallback.
+    if (-not $Title) { $Title = $Human }
+    if (-not $Step) { $Step = $Fix }
+    $script:Findings.Add([pscustomobject]@{ Id = $Id; Severity = $Severity; Text = $Text; Plan = $Plan; Action = $Action; Context = $Context; Human = $Human; Fix = $Fix; Title = $Title; Step = $Step })
     Write-ToolLog ('  [' + $Severity + '] ' + $Id + ': ' + $Text)
 }
 
@@ -781,6 +785,22 @@ function Get-ProbeSentence {
     }
 }
 
+function Get-ProbeWord {
+    # One or two words for the step line on screen; the full sentence from
+    # Get-ProbeSentence goes to the log.
+    param($Probe)
+    if ($Probe.Skipped) { return 'skipped' }
+    if (-not $Probe.Performed) { return 'not tested' }
+    if (@($Probe.Rows | Where-Object { $_.Attempted }).Count -eq 0) { return 'not tested' }
+    switch (Get-ProbeVerdict $Probe) {
+        'broken' { return 'no MJPEG picture' }
+        'dead' { return 'no picture' }
+        'erratic' { return 'unstable picture' }
+        'intermittent' { return 'unstable picture' }
+        default { return 'OK' }
+    }
+}
+
 function Write-ProbeLog {
     param($Probe, [string]$Title)
     $twoPasses = ($Probe.PSObject.Properties['Passes'] -and $Probe.Passes -eq 2)
@@ -907,7 +927,7 @@ function Test-MediaFoundation {
         if ($vendorLabel) { $human += ' (' + $vendorLabel + ')' }
         $human += ' takes over the camera''s MJPEG picture inside Windows and delivers nothing, so apps that ask for MJPEG (OpenTrack, AITrack) see no picture.'
         if (-not $mjpgBroken) { $human = 'A video decoder from your graphics driver (' + $vendorLabel + ') is set up to take over the camera''s MJPEG picture inside Windows. This is a known cause of "no picture" in OpenTrack and AITrack.' }
-        Add-Finding 'A' 'FIX' ('Disable hardware Media Foundation decoders because ' + $reason + '.') $plan {
+        Add-Finding 'A' 'FIX' -Title ('A graphics driver decoder can block the camera picture') -Step 'Use the Windows MJPEG decoder instead' ('Disable hardware Media Foundation decoders because ' + $reason + '.') $plan {
             $file = Backup-RegKey $hardwareMftKey 'A-HardwareMFT'
             Set-RegDwordWithUndo $hardwareMftKey 'EnableDecoders' 0 $file
             Stop-FrameServerServices
@@ -1010,7 +1030,7 @@ function Test-VfwCodecs {
                 $script:AppliedAreas['B'] = $true
             }
             $many = ($foreignDead.Count -ne 1)
-            Add-Finding ('B-' + $view.Name) 'FIX' ('Remove ' + $foreignDead.Count + ' codec entr' + $(if ($many) { 'ies' } else { 'y' }) + ' in the ' + $view.Name + ' Drivers32 list that point' + $(if ($many) { '' } else { 's' }) + ' at a file that no longer exists: ' + ($deadLabels -join ', ') + '.') $deadPlan $deadAction @{ Key = $key; List = $foreignDead; View = $view.Name } -Human ('The Windows video codec list (' + $view.Name + ' programs) still names codecs of software that is no longer installed (' + ($deadFiles -join ', ') + '). Windows keeps offering them to programs although the files are gone.') -Fix ('Remove the ' + $foreignDead.Count + ' leftover entr' + $(if ($many) { 'ies' } else { 'y' }) + ' (only the list entries; no file is deleted).')
+            Add-Finding ('B-' + $view.Name) 'FIX' -Title ('Leftover video codec entries of removed software (' + $foreignDead.Count + ')' + $(if ($view.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Remove leftover codec entries' ('Remove ' + $foreignDead.Count + ' codec entr' + $(if ($many) { 'ies' } else { 'y' }) + ' in the ' + $view.Name + ' Drivers32 list that point' + $(if ($many) { '' } else { 's' }) + ' at a file that no longer exists: ' + ($deadLabels -join ', ') + '.') $deadPlan $deadAction @{ Key = $key; List = $foreignDead; View = $view.Name } -Human ('The Windows video codec list (' + $view.Name + ' programs) still names codecs of software that is no longer installed (' + ($deadFiles -join ', ') + '). Windows keeps offering them to programs although the files are gone.') -Fix ('Remove the ' + $foreignDead.Count + ' leftover entr' + $(if ($many) { 'ies' } else { 'y' }) + ' (only the list entries; no file is deleted).')
         }
         foreach ($line in $planLines) { Write-ToolLog ('    missing or broken: ' + $line) }
         if ($legacyAbsent.Count -gt 0) { Write-ToolLog ('    legacy codec absent together with its DLL, not damage: ' + ($legacyAbsent -join ', ')) }
@@ -1027,7 +1047,7 @@ function Test-VfwCodecs {
                 $script:AppliedAreas['B'] = $true
             }
             $human = 'Windows has lost part of its standard video codec list (' + $view.Name + ' programs). OpenTrack and AITrack need it to convert the camera picture, so they fail even with MJPEG off.'
-            Add-Finding ('B-' + $view.Name) 'FIX' ('Restore ' + $toRestore.Count + ' stock VFW codec entr' + $(if ($toRestore.Count -eq 1) { 'y' } else { 'ies' }) + ' in the ' + $view.Name + ' Drivers32 list: ' + (($toRestore | ForEach-Object { $_.Name }) -join ', ') + '.') $plan $action @{ Key = $key; List = $toRestore; View = $view.Name } -Human $human -Fix ('Put the ' + $toRestore.Count + ' missing standard entr' + $(if ($toRestore.Count -eq 1) { 'y' } else { 'ies' }) + ' back (the codec files themselves are still in Windows).')
+            Add-Finding ('B-' + $view.Name) 'FIX' -Title ('Missing standard Windows video codecs (' + $toRestore.Count + ')' + $(if ($view.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Put standard video codecs back' ('Restore ' + $toRestore.Count + ' stock VFW codec entr' + $(if ($toRestore.Count -eq 1) { 'y' } else { 'ies' }) + ' in the ' + $view.Name + ' Drivers32 list: ' + (($toRestore | ForEach-Object { $_.Name }) -join ', ') + '.') $plan $action @{ Key = $key; List = $toRestore; View = $view.Name } -Human $human -Fix ('Put the ' + $toRestore.Count + ' missing standard entr' + $(if ($toRestore.Count -eq 1) { 'y' } else { 'ies' }) + ' back (the codec files themselves are still in Windows).')
         }
         else {
             Add-Finding ('B-' + $view.Name) 'INFO' ('Every stock vidc.* entry whose DLL ships with this Windows is present in the ' + $view.Name + ' view.')
@@ -1065,7 +1085,7 @@ function Test-DirectShow {
             Add-Finding ('C-core-' + $view.Name) 'MANUAL' ('DirectShow system file(s) missing from Windows: ' + (($coreFileMissing | Select-Object -Unique) -join '; ') + '.') -Human ('A Windows video component file is missing (' + (($coreFiles | Select-Object -Unique) -join ', ') + '). Open Command Prompt as administrator, run "sfc /scannow", wait for it to finish, then run this tool again.')
         }
         if ($coreMissing.Count -gt 0) {
-            Add-Finding ('C-corereg-' + $view.Name) 'FIX' ('DirectShow core components not registered (' + $view.Name + '): ' + ($coreMissing -join ', ') + '. Re-registered by the cleanup step.') @() { param($Ctx) } @{} -Human ('Some of Windows''s own video components are no longer registered (' + $view.Name + ' programs), so camera apps cannot build their video connection.') -Fix 'Register Windows''s own video components again (built-in files, nothing new is installed).'
+            Add-Finding ('C-corereg-' + $view.Name) 'FIX' -Title ('Windows video components are not registered' + $(if ($view.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Register Windows video components again' ('DirectShow core components not registered (' + $view.Name + '): ' + ($coreMissing -join ', ') + '. Re-registered by the cleanup step.') @() { param($Ctx) } @{} -Human ('Some of Windows''s own video components are no longer registered (' + $view.Name + ' programs), so camera apps cannot build their video connection.') -Fix 'Register Windows''s own video components again (built-in files, nothing new is installed).'
         }
 
         # Ghost virtual cameras ---------------------------------------------
@@ -1142,7 +1162,7 @@ function Test-DirectShow {
             if ($newNames.Count -gt 0) {
                 $human = 'Leftovers of removed camera software or codec packs are still registered in Windows: ' + ($newNames -join ', ') + '. Their files are gone, but the entries still confuse OpenTrack and AITrack when they connect to the camera.'
             }
-            Add-Finding ('C-' + $view.Name) 'FIX' ('Remove ' + $dead.Count + ' dead DirectShow registration(s) in the ' + $view.Name + ' view: ' + (($dead | ForEach-Object { '"' + $_.Name + '"' }) -join ', ') + '.') $plan $action @{ Dead = $dead; View = $view } -Human $human -Fix 'Remove the leftover entries and refresh Windows''s own video components.'
+            Add-Finding ('C-' + $view.Name) 'FIX' -Title ('Leftover camera software entr' + $(if ($dead.Count -eq 1) { 'y' } else { 'ies' }) + ' (' + $dead.Count + ')' + $(if ($view.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Remove leftover camera software entries' ('Remove ' + $dead.Count + ' dead DirectShow registration(s) in the ' + $view.Name + ' view: ' + (($dead | ForEach-Object { '"' + $_.Name + '"' }) -join ', ') + '.') $plan $action @{ Dead = $dead; View = $view } -Human $human -Fix 'Remove the leftover entries and refresh Windows''s own video components.'
         }
         if ($needCoreReg) { $needPostCleanup = $true }
     }
@@ -1155,7 +1175,7 @@ function Test-DirectShow {
             Remove-RegKeyWithBackup $Ctx.Key ('D-TreatAs-' + $Ctx.View + '-' + $Ctx.Name)
             $script:AppliedAreas['D'] = $true
         }
-        Add-Finding ('D-TreatAs-' + $t.View.Name) 'FIX' ('Remove the TreatAs redirection on "' + $t.Name + '" (' + $t.View.Name + ') that points to ' + $t.Target + '.') @(('reg export + reg delete "' + $key + '"')) $action @{ Key = $key; Name = $t.Name; View = $t.View.Name } -Human ('A codec pack redirected one of Windows''s own video components (' + $t.Name + ') to itself, and that target is no longer usable.') -Fix 'Remove the redirection so Windows uses its own component again.'
+        Add-Finding ('D-TreatAs-' + $t.View.Name) 'FIX' -Title ('A Windows video component is redirected to removed software' + $(if ($t.View.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Remove the redirection' ('Remove the TreatAs redirection on "' + $t.Name + '" (' + $t.View.Name + ') that points to ' + $t.Target + '.') @(('reg export + reg delete "' + $key + '"')) $action @{ Key = $key; Name = $t.Name; View = $t.View.Name } -Human ('A codec pack redirected one of Windows''s own video components (' + $t.Name + ') to itself, and that target is no longer usable.') -Fix 'Remove the redirection so Windows uses its own component again.'
     }
 
     if ($needPostCleanup) {
@@ -1209,7 +1229,7 @@ function Test-DecoderPreferences {
                 if ($tName -ne '(no name registered)') { $human += ' (' + $tName + ')' }
                 if ($tState -ne 'Windows') { $human += ', and that decoder is no longer usable' }
                 $human += '. This affects ' + $view.Name + ' programs.'
-                Add-Finding ('D-MJPG-' + $view.Name) 'FIX' ('Preferred MJPG decoder is ' + $mjpgTarget + ' (' + $tName + ', ' + $tState + ') instead of the Windows MJPEG Decompressor; restore it.') $plan $action @{ Key = $prefKey; View = $view.Name } -Human $human -Fix 'Point Windows back at its own MJPEG decoder.'
+                Add-Finding ('D-MJPG-' + $view.Name) 'FIX' -Title ('Windows prefers a wrong MJPEG decoder' + $(if ($view.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Point Windows back at its own MJPEG decoder' ('Preferred MJPG decoder is ' + $mjpgTarget + ' (' + $tName + ', ' + $tState + ') instead of the Windows MJPEG Decompressor; restore it.') $plan $action @{ Key = $prefKey; View = $view.Name } -Human $human -Fix 'Point Windows back at its own MJPEG decoder.'
             }
         }
         else { Write-ToolLog ('  ' + $view.Name + ' Preferred MJPG -> not set (Windows default applies)') }
@@ -1232,7 +1252,7 @@ function Test-DecoderPreferences {
                 $script:AppliedAreas['D'] = $true
             }
             $plan = @(('reg export "' + $prefKey + '"')) + @($dangling | ForEach-Object { 'reg delete ' + $prefKey + ' /v ' + $_.Name })
-            Add-Finding ('D-Preferred-' + $view.Name) 'FIX' ('Delete ' + $dangling.Count + ' Preferred decoder entr' + $(if ($dangling.Count -eq 1) { 'y' } else { 'ies' }) + ' pointing at decoders that no longer exist (' + $view.Name + ').') $plan $action @{ Key = $prefKey; View = $view.Name; List = $dangling } -Human ('Windows still prefers ' + $dangling.Count + ' video decoder' + $(if ($dangling.Count -eq 1) { '' } else { 's' }) + ' from software that has been removed (' + $view.Name + ' programs).') -Fix 'Remove those stale preferences so Windows falls back to its own decoders.'
+            Add-Finding ('D-Preferred-' + $view.Name) 'FIX' -Title ('Windows prefers decoders of removed software (' + $dangling.Count + ')' + $(if ($view.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Remove stale decoder preferences' ('Delete ' + $dangling.Count + ' Preferred decoder entr' + $(if ($dangling.Count -eq 1) { 'y' } else { 'ies' }) + ' pointing at decoders that no longer exist (' + $view.Name + ').') $plan $action @{ Key = $prefKey; View = $view.Name; List = $dangling } -Human ('Windows still prefers ' + $dangling.Count + ' video decoder' + $(if ($dangling.Count -eq 1) { '' } else { 's' }) + ' from software that has been removed (' + $view.Name + ' programs).') -Fix 'Remove those stale preferences so Windows falls back to its own decoders.'
         }
 
         $dnuNames = @(Get-RegValueNames $dnuKey | Where-Object { $_ -ne '(default)' })
@@ -1248,7 +1268,7 @@ function Test-DecoderPreferences {
                 $script:AppliedAreas['D'] = $true
             }
             $plan = @(('reg export "' + $dnuKey + '"')) + @($dnuNames | ForEach-Object { 'reg delete ' + $dnuKey + ' /v ' + $_ })
-            Add-Finding ('D-DoNotUse-' + $view.Name) 'FIX' ('Clear ' + $dnuNames.Count + ' DoNotUse entr' + $(if ($dnuNames.Count -eq 1) { 'y' } else { 'ies' }) + ' telling DirectShow to skip filters (' + $view.Name + ').') $plan $action @{ Key = $dnuKey; View = $view.Name; List = $dnuNames } -Human ('A codec pack told Windows to skip ' + $dnuNames.Count + ' of its own video component' + $(if ($dnuNames.Count -eq 1) { '' } else { 's' }) + ' (' + $view.Name + ' programs).') -Fix 'Remove that block.'
+            Add-Finding ('D-DoNotUse-' + $view.Name) 'FIX' -Title ('A codec pack blocks Windows video components (' + $dnuNames.Count + ')' + $(if ($view.Name -eq '32-bit') { ' - 32-bit programs' } else { '' })) -Step 'Remove the block' ('Clear ' + $dnuNames.Count + ' DoNotUse entr' + $(if ($dnuNames.Count -eq 1) { 'y' } else { 'ies' }) + ' telling DirectShow to skip filters (' + $view.Name + ').') $plan $action @{ Key = $dnuKey; View = $view.Name; List = $dnuNames } -Human ('A codec pack told Windows to skip ' + $dnuNames.Count + ' of its own video component' + $(if ($dnuNames.Count -eq 1) { '' } else { 's' }) + ' (' + $view.Name + ' programs).') -Fix 'Remove that block.'
         }
         else { Write-ToolLog ('  ' + $view.Name + ' DoNotUse: empty') }
     }
@@ -1285,7 +1305,7 @@ function Test-ConsentAndServices {
     else {
         Write-ToolLog ('  Windows Camera Frame Server: ' + $fs.Status + ', start type ' + $fs.StartType + ' (Manual is the Windows default; it starts on demand)')
         if ($fs.StartType -match '(?i)disabled') {
-            Add-Finding 'E-service' 'FIX' 'The Windows Camera Frame Server service is disabled. Set it back to Manual.' @('sc config FrameServer start= demand') {
+            Add-Finding 'E-service' 'FIX' -Title ('Windows camera service is disabled') -Step 'Switch the Windows camera service back on' 'The Windows Camera Frame Server service is disabled. Set it back to Manual.' @('sc config FrameServer start= demand') {
                 Set-FrameServerManual
                 Add-Undo 'sc config FrameServer start= disabled'
                 Write-ToolLog '    FrameServer start type set to Manual'
@@ -1319,18 +1339,23 @@ function Invoke-Detection {
     foreach ($step in $steps) {
         $i++
         $before = $script:Findings.Count
-        if (-not $Quiet) { Write-Host ('  [' + $i + '/' + $steps.Count + '] ' + $step.Label + ' ... ') -NoNewline }
+        if (-not $Quiet) { Write-Host ('  {0,-50}' -f ('[' + $i + '/' + $steps.Count + '] ' + $step.Label)) -NoNewline }
         & $step.Run
         if (-not $Quiet) {
             $outcome = 'OK'
             $color = 'Green'
-            if ($i -eq 1) { $outcome = Get-ProbeSentence $script:Probe; if ((Get-ProbeVerdict $script:Probe) -ne 'healthy') { $color = 'Yellow' } }
-            else {
-                $new = @($script:Findings | Select-Object -Skip $before | Where-Object { $_.Severity -ne 'INFO' })
-                if ($new.Count -gt 0) { $outcome = 'needs attention'; $color = 'Yellow' }
+            $detail = ''
+            $new = @($script:Findings | Select-Object -Skip $before | Where-Object { $_.Severity -ne 'INFO' })
+            $newFixes = @($new | Where-Object { $_.Severity -eq 'FIX' -and $_.Human })
+            if ($i -eq 1) {
+                $outcome = Get-ProbeWord $script:Probe
+                $detail = ' (' + (Get-ProbeSentence $script:Probe) + ')'
+                if ($outcome -ne 'OK') { $color = 'Yellow' }
             }
+            elseif ($newFixes.Count -gt 0) { $outcome = [string]$newFixes.Count + ' problem' + $(if ($newFixes.Count -eq 1) { '' } else { 's' }); $color = 'Yellow' }
+            elseif ($new.Count -gt 0) { $outcome = 'needs attention'; $color = 'Yellow' }
             Write-Host $outcome -ForegroundColor $color
-            Write-ToolLog ('>> [' + $i + '/' + $steps.Count + '] ' + $step.Label + ': ' + $outcome)
+            Write-ToolLog ('>> [' + $i + '/' + $steps.Count + '] ' + $step.Label + ': ' + $outcome + $detail)
         }
     }
 }
@@ -1457,7 +1482,9 @@ function Write-FixToolSummary {
 function Complete-Run {
     # Writes the outcome into SUMMARY.txt, zips the run folder into the report
     # for support and opens the DELANCLIP folder. Runs once per run.
-    param([string]$Outcome)
+    # Quiet: the screen already named the report ZIP (repair path), so the
+    # report line goes to the log only.
+    param([string]$Outcome, [switch]$Quiet)
     if ($script:RunCompleted) { return }
     $script:RunCompleted = $true
     if ($script:DiagCollected) { Write-FixToolSummary $Outcome }
@@ -1472,6 +1499,7 @@ function Complete-Run {
         }
         catch { Write-ToolLog ('  ZIP failed: ' + $_.Exception.Message) }
     }
+    if ($zipOk -and $Quiet) { Write-ToolLog ('Report for Delanclip Support: ' + (Split-Path $zipPath -Leaf) + ' in the DELANCLIP folder on the Desktop.'); Open-OutputFolder; return }
     Write-Screen ''
     if ($zipOk) { Write-Screen ('Report for Delanclip Support (send it only if the camera still does not work): ' + (Split-Path $zipPath -Leaf) + ' in the DELANCLIP folder on your Desktop.') }
     else { Write-Screen ('The report could not be zipped. If Delanclip Support asks for it, send them this folder: ' + $runDir) 'Yellow' }
@@ -1488,14 +1516,14 @@ function Write-NextSteps {
     Write-Screen ''
     Write-Screen 'WHAT TO DO NEXT' 'Cyan'
     if ($NeedRestart) {
-        Write-Screen '  1. Restart Windows. Use "Restart", not "Shut down": the repair only takes full effect after a real restart.'
-        if ($script:FastStartup) { Write-Screen '     (This PC has Fast Startup on, so "Shut down" would keep the old state in memory.)' }
-        Write-Screen '  2. After the restart, start OpenTrack, pick DelanCam1 again in the camera list and press Start.'
-        Write-Screen '  3. If it still does not work, send the report ZIP from the DELANCLIP folder on your Desktop to Delanclip Support.'
+        Write-Screen '  1. Restart Windows (use "Restart", not "Shut down").'
+        if ($script:FastStartup) { Write-ToolLog '     Fast Startup is on, so "Shut down" would keep the old state in memory.' }
+        Write-Screen '  2. Start OpenTrack, pick DelanCam1 and press Start.'
+        Write-Screen '  3. Still not working? Send the report ZIP from the DELANCLIP folder on your Desktop.'
     }
     else {
-        Write-Screen '  1. Close and reopen OpenTrack or AITrack, pick DelanCam1 again in the camera list and press Start.'
-        Write-Screen '  2. If it still does not work, restart Windows and send the report ZIP from the DELANCLIP folder on your Desktop to Delanclip Support.'
+        Write-Screen '  1. Close and reopen OpenTrack, pick DelanCam1 and press Start.'
+        Write-Screen '  2. Still not working? Restart Windows, then send the report ZIP from the DELANCLIP folder on your Desktop.'
     }
 }
 
@@ -4230,21 +4258,26 @@ try {
     }
 
     $n = $screen.Fixes.Count
-    Write-Screen ('RESULT: ' + $n + ' problem' + $(if ($n -eq 1) { '' } else { 's' }) + ' found that can stop OpenTrack or AITrack from opening DelanCam1.') 'Yellow'
+    Write-Screen ('RESULT: ' + $n + ' problem' + $(if ($n -eq 1) { ' found. It' } else { 's found. They' }) + ' can stop OpenTrack from opening DelanCam1.') 'Yellow'
     $k = 0
     foreach ($f in $screen.Fixes) {
         $k++
-        Write-Screen ('  ' + $k + '. ' + $f.Human)
-        if ($f.Fix) { Write-Screen ('     Repair: ' + $f.Fix) }
-    }
-    if ($screen.Manual.Count -gt 0) {
-        Write-Screen ''
-        Write-Screen 'Also needs your attention (the tool cannot change this):'
-        foreach ($m in $screen.Manual) { Write-Screen ('  - ' + $m.Human) }
+        Write-Screen ('  ' + $k + '. ' + $f.Title)
+        Write-ToolLog ('     ' + $f.Human)
+        if ($f.Fix) { Write-ToolLog ('     Repair: ' + $f.Fix) }
     }
     Write-Screen ''
-    Write-Screen 'Before any change, a backup with an UNDO script is saved in the DELANCLIP folder on your Desktop.'
-    Write-Screen 'Running this tool again later also offers to undo the repair.'
+    Write-Screen ('This tool can repair ' + $(if ($n -eq 1) { 'it' } else { 'all ' + $n }) + '.')
+    Write-Screen 'A backup is saved first, so every change can be undone.'
+    # A camera that could not be opened while the Windows camera service is
+    # disabled needs no separate advice: the service repair is the answer.
+    $manualShown = @($screen.Manual)
+    if (@($fixes | Where-Object { $_.Id -eq 'E-service' }).Count -gt 0) { $manualShown = @($manualShown | Where-Object { -not ($_.Id -eq 'CAM' -and $_.Text -like 'Camera test skipped*') }) }
+    if ($manualShown.Count -gt 0) {
+        Write-Screen ''
+        Write-Screen 'Also needs your attention (the tool cannot change this):'
+        foreach ($m in $manualShown) { Write-Screen ('  - ' + $m.Human) }
+    }
     Write-Section 'CHANGES THE REPAIR WOULD MAKE (technical)'
     foreach ($f in $fixes) {
         Write-ToolLog ('  ' + $f.Id + ': ' + $f.Text)
@@ -4278,7 +4311,7 @@ try {
     foreach ($f in $fixes) {
         Write-ToolLog ('  ' + $f.Id + ': ' + $f.Text)
         $showLine = [bool]$f.Human
-        if ($showLine) { $k++; Write-Host ('  ' + $k + '. ' + $f.Fix + ' ... ') -NoNewline }
+        if ($showLine) { $k++; Write-Host ('  {0,-50}' -f ('[' + $k + '/' + $n + '] ' + $f.Step)) -NoNewline }
         try {
             & $f.Action $f.Context
             if ($showLine) { Write-Host 'done' -ForegroundColor Green }
@@ -4293,18 +4326,18 @@ try {
     Write-UndoScript
 
     Write-Host ''
-    Write-Host 'Checking again ... ' -NoNewline
+    Write-Host ('{0,-52}' -f 'Checking again') -NoNewline
     Invoke-Detection 'after' -Quiet
     $after = Get-ScreenFindings
     $remaining = @($script:Findings | Where-Object { $_.Severity -eq 'FIX' })
     if ($remaining.Count -eq 0 -and $script:ApplyErrors -eq 0) {
-        Write-Host 'all clear.' -ForegroundColor Green
+        Write-Host 'all clear' -ForegroundColor Green
         Write-ToolLog '>> Verification: all clear'
         if ((Get-ProbeVerdict $script:Probe) -eq 'healthy' -and $verdict -eq 'broken') { Write-Screen 'The camera now delivers an MJPEG picture.' 'Green' }
     }
     else {
         Write-Host 'some problems remain.' -ForegroundColor Yellow
-        foreach ($f in $after.Fixes) { Write-Screen ('  - still present: ' + $f.Human) 'Yellow' }
+        foreach ($f in $after.Fixes) { Write-Screen ('  - still present: ' + $f.Title) 'Yellow' }
         if ($script:ApplyErrors -gt 0) { Write-Screen ('  - ' + $script:ApplyErrors + ' repair step(s) failed. Please send the backup folder to Delanclip Support.') 'Yellow' }
     }
     if ($after.Manual.Count -gt 0) {
@@ -4316,15 +4349,16 @@ try {
     $needRestart = ($script:AppliedAreas.ContainsKey('B') -or $script:AppliedAreas.ContainsKey('C') -or $script:AppliedAreas.ContainsKey('D') -or $script:AppliedAreas.ContainsKey('E'))
     Write-NextSteps $needRestart
     Write-Screen ''
-    Write-Screen ('Backup, UNDO.cmd and the full log are in: ' + $backupDir)
-    Write-Screen 'To undo: run UNDO.cmd in that folder as administrator, or run this tool again and press U.'
+    Write-ToolLog ('Backup, UNDO.cmd and the full log are in: ' + $backupDir)
+    Write-ToolLog 'To undo: run UNDO.cmd in that folder as administrator, or run this tool again and press U.'
+    Write-Screen 'To undo: run this tool again and press U.'
     $outcome = 'repaired and verified'
     if ($remaining.Count -gt 0 -or $script:ApplyErrors -gt 0) { $outcome = 'repaired, but problems remain (' + $remaining.Count + ' finding(s), ' + $script:ApplyErrors + ' failed step(s))' }
-    Complete-Run $outcome
+    Complete-Run $outcome -Quiet
 
     if ($needRestart -and $script:ApplyErrors -eq 0) {
         Write-Host ''
-        $r = Read-Choice 'Restart Windows now? Press R to restart in 30 seconds (save your work first), or any other key to restart later:'
+        $r = Read-Choice 'Restart Windows now? Press R to restart in 30 seconds, or any other key to do it later:'
         if ($r -eq 'R') {
             $rc = Request-DelayedRestart 30
             if ($rc -eq 0) { Write-Screen 'Windows will restart in 30 seconds. You can close this window.' 'Green' }
