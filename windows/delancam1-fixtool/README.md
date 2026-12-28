@@ -137,8 +137,9 @@ There are two ways to undo, both one click:
 
 - run `UNDO.cmd` in that folder as administrator (right-click, "Run as
   administrator"), or
-- run the tool again: when it finds an earlier repair on the Desktop it
-  offers `Press U to undo that repair` before collecting anything.
+- run the tool again: it always checks the PC first, and when that check
+  finds nothing to repair and an earlier repair exists on the Desktop, it
+  offers `Press U to undo that repair` at the end.
 
 Either way the registry goes back exactly to the state before the repair.
 After a successful undo the folder's `UNDO.cmd` is renamed to `UNDO-done.cmd`

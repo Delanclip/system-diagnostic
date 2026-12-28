@@ -4227,17 +4227,14 @@ try {
         Open-OutputFolder
         if ($code -eq 0) { exit 0 } else { exit 2 }
     }
-    if ($latestBackup -and $isAdmin -and $mode -eq 'check') {
-        $whenText = Split-Path $latestBackup -Leaf
-        if ($whenText -match '(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})\d{2}$') { $whenText = $Matches[1] + '-' + $Matches[2] + '-' + $Matches[3] + ' at ' + $Matches[4] + ':' + $Matches[5] }
-        Write-Screen ''
-        Write-Screen ('This tool already repaired this PC on ' + $whenText + '.')
-        $choice = Read-Choice 'Press U to undo that repair, or any other key to check the PC again:'
-        if ($choice -eq 'U') {
-            $code = Invoke-UndoFlow $latestBackup
-            Open-OutputFolder
-            if ($code -eq 0) { exit 0 } else { exit 2 }
-        }
+    # An earlier repair never stops a new run: the tool always checks the PC
+    # again. The earlier repair is noted in the log, and the undo question is
+    # asked only at the end of a run that found nothing to repair.
+    $earlierRepairText = ''
+    if ($latestBackup) {
+        $earlierRepairText = Split-Path $latestBackup -Leaf
+        if ($earlierRepairText -match '(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})\d{2}$') { $earlierRepairText = $Matches[1] + '-' + $Matches[2] + '-' + $Matches[3] + ' at ' + $Matches[4] + ':' + $Matches[5] }
+        Write-ToolLog ('Earlier repair by this tool found: ' + $latestBackup + ' (' + $earlierRepairText + ')')
     }
 
     # ---- diagnostics -------------------------------------------------------
@@ -4280,6 +4277,15 @@ try {
         }
         Write-Screen 'If OpenTrack still cannot open DelanCam1, send the report ZIP named below to Delanclip Support.'
         Complete-Run 'nothing to repair'
+        if ($latestBackup -and $isAdmin) {
+            Write-Screen ''
+            Write-Screen ('This tool repaired this PC earlier (' + $earlierRepairText + ').')
+            $choice = Read-Choice 'Press U to undo that repair, or any other key to close:'
+            if ($choice -eq 'U') {
+                $code = Invoke-UndoFlow $latestBackup
+                if ($code -eq 0) { exit 0 } else { exit 2 }
+            }
+        }
         exit 0
     }
 
@@ -4393,7 +4399,7 @@ try {
     Write-Screen ''
     Write-ToolLog ('Backup, UNDO.cmd and the full log are in: ' + $backupDir)
     Write-ToolLog 'To undo: run UNDO.cmd in that folder as administrator, or run this tool again and press U.'
-    Write-Screen 'To undo: run this tool again and press U.'
+    Write-Screen 'To undo: run this tool again and press U at the end.'
     $outcome = 'repaired and verified'
     if ($remaining.Count -gt 0 -or $script:ApplyErrors -gt 0) { $outcome = 'repaired, but problems remain (' + $remaining.Count + ' finding(s), ' + $script:ApplyErrors + ' failed step(s))' }
     Complete-Run $outcome -Quiet
