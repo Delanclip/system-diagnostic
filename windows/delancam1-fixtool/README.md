@@ -1,6 +1,6 @@
 # DelanCam1 Fix Tool (Windows)
 
-Current version: **2.1.1**. The version number is shown in the title bar and
+Current version: **2.1.2**. The version number is shown in the title bar and
 the banner of the tool window and is written into `LOG.txt`, `README.txt` and
 `SUMMARY.txt` of every report, so a report can always be matched to the
 version that produced it.
@@ -31,7 +31,7 @@ The tool checks and, in apply mode, repairs:
 | Area | What it checks | What apply mode does |
 | --- | --- | --- |
 | A | A vendor (NVIDIA, AMD, Intel) hardware MJPEG decoder registered in Media Foundation while the `HardwareMFT` switch leaves hardware decoders enabled; confirmed by the camera test of the diagnostics pass (stream test, per-format probe in MJPG, NV12 and YUY2, re-open cycles). The repair is offered only when every MJPG sample gives nothing while every raw format streams; a camera that also stalls in a raw format, or that streams in one sample and not in another, is reported as erratic or intermittent and left alone, because the decoder cannot be what stops it | Sets `EnableDecoders = 0` under `HKLM\SOFTWARE\Microsoft\Windows Media Foundation\HardwareMFT` and stops the Frame Server service so the change takes effect, then opens the camera again to verify |
-| B | The nine stock `vidc.*` entries in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Drivers32` (64-bit) and the same key under `WOW6432Node` (32-bit) | Re-adds the missing entries, only when the codec DLL exists in `System32` or `SysWOW64`. Entries that point at an existing non-stock DLL are reported and left alone. A legacy codec whose DLL is not shipped by that Windows version at all (Windows 11 has no 64-bit `iccvid.dll`) is logged, not flagged; only a missing `msyuv.dll` or `iyuv_32.dll` is reported as damage |
+| B | The nine stock `vidc.*` entries in `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Drivers32` (64-bit) and the same key under `WOW6432Node` (32-bit) | Re-adds the missing entries, only when the codec DLL exists in `System32` or `SysWOW64`. Entries that point at an existing non-stock DLL are reported and left alone. Entries other software added under its own name (`VIDC.MJPG`, `VIDC.H264` and the like) are listed: one whose file still exists is left alone, one whose file is found nowhere (system folder, Windows folder, `PATH`) is a leftover of removed software and is deleted from the list after a backup. A legacy codec whose DLL is not shipped by that Windows version at all (Windows 11 has no 64-bit `iccvid.dll`) is logged, not flagged; only a missing `msyuv.dll` or `iyuv_32.dll` is reported as damage |
 | C | Entries in the DirectShow "Video Input Devices" and "DirectShow Filters" categories whose DLL no longer exists or which have no `InprocServer32` at all (ghost virtual cameras, dead codec-pack filters), plus the registration of the DirectShow core components | Deletes the dead `Instance` entry and its `CLSID` key, then clears every logged-on user's `ActiveMovie\devenum` cache and re-registers `quartz.dll`, `qcap.dll`, `qedit.dll`, `qdv.dll`, `devenum.dll` and `ksproxy.ax` with `regsvr32 /s` in both views. Virtual cameras whose DLL still exists are listed and never removed |
 | D | `HKLM\SOFTWARE\Microsoft\DirectShow\Preferred` (the MJPG entry must point at the Windows MJPEG Decompressor; other entries must point at decoders that exist), the `DoNotUse` list and `TreatAs` redirections on core filters, in both views | Restores the MJPG entry, deletes dangling `Preferred` values, clears `DoNotUse` values and removes `TreatAs` keys |
 | E | Camera privacy consent for the machine and each logged-on user, camera policies, the Windows Camera Frame Server service and Fast Startup | Only the Frame Server start type is repaired (Disabled back to Manual). Consent and policy problems are reported with the Settings path to fix them; the tool never changes privacy settings |
@@ -44,6 +44,11 @@ device that failed to identify itself (`USB\VID_0000&PID_000x`), the tool
 says so on screen and in `SUMMARY.txt`: the camera is most likely connected
 but not answering on the USB bus, which points at the camera, its cable or
 plug, not at Windows settings.
+
+When Windows offers DelanCam1 in none of the formats the camera test asks for
+(640x480 MJPG, NV12, YUY2), the test cannot run. The tool then says so instead
+of reporting a healthy picture, and the log lists the formats Windows does
+offer, so support can check the Windows advanced camera options.
 
 The stock entries in `Line 21 Decoder`, `Overlay Mixer`, `Overlay Mixer2` and
 `VBI Surface Allocator` have no `InprocServer32` on a normal Windows 10 or 11

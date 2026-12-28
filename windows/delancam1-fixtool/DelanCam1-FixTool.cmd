@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "DELAN_VERSION=2.1.1"
+set "DELAN_VERSION=2.1.2"
 title Delanclip DelanCam1 Fix Tool v%DELAN_VERSION%
 set "DELAN_SCRIPT=%~f0"
 set "DELAN_MODE=check"
@@ -480,7 +480,7 @@ function Invoke-ProbePass {
     # / Frame Server) once per format and counts frames for two seconds each.
     # Nothing is saved from the frames; only counts are kept.
     param([int]$PassNumber = 1)
-    $result = [pscustomobject]@{ Performed = $false; Skipped = ''; Error = ''; Rows = @(); MjpgFrames = 0; RawFrames = 0; MjpgRows = 0; Passes = 1; Pass = $PassNumber }
+    $result = [pscustomobject]@{ Performed = $false; Skipped = ''; Error = ''; Rows = @(); MjpgFrames = 0; RawFrames = 0; MjpgRows = 0; Passes = 1; Pass = $PassNumber; Offered = @() }
     if ($skipProbe) { $result.Skipped = 'skipped by the /skipprobe switch'; return $result }
 
     function Wait-WinRtOperation {
@@ -578,6 +578,7 @@ function Invoke-ProbePass {
         try { $listCapture.Dispose() } catch {}
         $listCapture = $null
         $result.Performed = $true
+        $result.Offered = @($supported | ForEach-Object { Get-ProbeLabel $_ })
 
         foreach ($want in $wanted) {
             $fmt = $supported | Where-Object { (Get-ProbeLabel $_) -eq $want } | Select-Object -First 1
@@ -650,7 +651,7 @@ function ConvertFrom-DiagnosticsProbe {
     # instead of opening the camera again. Every MJPG 640x480@60 sample is
     # kept: the best one counts, and samples that disagree mark the start as
     # intermittent, which no Windows setting repairs.
-    $r = [pscustomobject]@{ Performed = $false; Skipped = ''; Error = ''; Rows = @(); MjpgFrames = 0; RawFrames = 0; MjpgRows = 0; Passes = 1; Source = 'diagnostics' }
+    $r = [pscustomobject]@{ Performed = $false; Skipped = ''; Error = ''; Rows = @(); MjpgFrames = 0; RawFrames = 0; MjpgRows = 0; Passes = 1; Source = 'diagnostics'; Offered = @() }
     if ($skipProbe) { $r.Skipped = 'skipped by the /skipprobe switch'; return $r }
     if (@($script:delanCams).Count -eq 0) { $r.Skipped = 'DelanCam1 was not found among the present camera devices'; return $r }
     if (-not $script:streamTestOpened) {
@@ -665,6 +666,7 @@ function ConvertFrom-DiagnosticsProbe {
         return $r
     }
     $r.Performed = $true
+    $r.Offered = @($script:formatProbeOffered)
     $rows = @()
     foreach ($d in @($script:formatProbeRowResults)) {
         $samples = @([int]$d.Frames)
@@ -710,7 +712,7 @@ function Invoke-FormatProbe {
         else { $first.Error = 'second pass could not run: ' + $note }
         return $first
     }
-    $merged = [pscustomobject]@{ Performed = $true; Skipped = ''; Error = ''; Rows = @(); MjpgFrames = 0; RawFrames = 0; MjpgRows = 0; Passes = 2 }
+    $merged = [pscustomobject]@{ Performed = $true; Skipped = ''; Error = ''; Rows = @(); MjpgFrames = 0; RawFrames = 0; MjpgRows = 0; Passes = 2; Offered = @($first.Offered) }
     $rows = @()
     foreach ($row1 in $first.Rows) {
         $row2 = $second.Rows | Where-Object { $_.Requested -eq $row1.Requested } | Select-Object -First 1
@@ -766,6 +768,7 @@ function Get-ProbeSentence {
         return 'camera test skipped: ' + $Probe.Skipped
     }
     if (-not $Probe.Performed) { return 'could not run (' + $Probe.Error + ')' }
+    if (@($Probe.Rows | Where-Object { $_.Attempted }).Count -eq 0) { return 'Windows offers DelanCam1 in none of the test formats, so the picture could not be tested' }
     switch (Get-ProbeVerdict $Probe) {
         'broken' { return 'MJPEG gives no picture, other formats work' }
         'dead' { return 'no picture in any format (USB, cable or driver, not something this tool repairs)' }
@@ -805,6 +808,17 @@ function Test-CameraPresence {
     # or held by another program. Neither is repaired by a registry change, so
     # the person gets a plain instruction instead of a blind repair.
     if (-not $script:DiagCollected -or $null -eq $script:Probe) { return }
+    if ($script:Probe.Performed -and @($script:Probe.Rows | Where-Object { $_.Attempted }).Count -eq 0) {
+        # The camera opened, but Windows lists none of the formats the probe
+        # asks for (640x480 MJPG, NV12, YUY2), so no format was tested and
+        # the probe says nothing about MJPEG either way.
+        $offered = @()
+        if ($script:Probe.PSObject.Properties['Offered']) { $offered = @($script:Probe.Offered | Where-Object { $_ } | Select-Object -Unique) }
+        $offeredText = 'the list could not be read'
+        if ($offered.Count -gt 0) { $offeredText = ($offered | Select-Object -First 12) -join ', ' }
+        Add-Finding 'CAM' 'WARN' ('No test format could be probed: Windows offers DelanCam1 in ' + $offered.Count + ' format(s) (' + $offeredText + ') and none of them is a 640x480 MJPG, NV12 or YUY2 format. Possible causes for support to check: Settings > Bluetooth & devices > Cameras > DelanCam1 > Advanced camera options (Multi-app camera, Basic camera, preferred media type), or software that sits between the camera and Windows.') -Human 'Windows offers DelanCam1 in an unusual set of video formats, so this tool could not test the camera picture. If OpenTrack still cannot open DelanCam1 after the steps on this screen, send the report ZIP to Delanclip Support.'
+        return
+    }
     if (-not $script:Probe.Skipped -or $script:Probe.Skipped -like 'skipped by*') { return }
     if ($script:Probe.Skipped -like 'DelanCam1 was not found*') {
         $unrecognized = @($script:unrecognizedUsb)
@@ -912,13 +926,30 @@ function Test-MediaFoundation {
     }
 }
 
+function Test-CodecFilePresent {
+    # A Drivers32 value is a DLL name or a full path. A bare name is loaded
+    # through the normal Windows search order, so the file counts as present
+    # when it sits in the system folder of that view, in the Windows folder
+    # or in any folder on PATH. Only a file found nowhere is called missing.
+    param([string]$Value, [string]$SysDir)
+    $clean = Get-CleanPath $Value
+    if (-not $clean) { return $true }
+    if ($clean -match '[\\/]') { return (Test-Path -LiteralPath $clean) }
+    $dirs = @($SysDir, $env:SystemRoot) + @(([string]$env:PATH) -split ';' | Where-Object { $_ })
+    foreach ($dir in $dirs) {
+        try { if (Test-Path -LiteralPath (Join-Path $dir $clean)) { return $true } } catch {}
+    }
+    return $false
+}
+
 function Test-VfwCodecs {
     Write-Section 'B. VFW video codecs (Drivers32 vidc.* entries)'
     foreach ($view in $views) {
         $key = $view.Software + '\Microsoft\Windows NT\CurrentVersion\Drivers32'
         $present = @{}
+        $presentNames = @{}
         foreach ($name in (Get-RegValueNames $key)) {
-            if ($name -match '(?i)^vidc\.') { $present[$name.ToLower()] = [string](Get-RegValue $key $name) }
+            if ($name -match '(?i)^vidc\.') { $present[$name.ToLower()] = [string](Get-RegValue $key $name); $presentNames[$name.ToLower()] = $name }
         }
         Write-ToolLog ('  ' + $view.Name + ' view: ' + $present.Count + ' vidc.* entries present')
         $toRestore = @()
@@ -947,6 +978,36 @@ function Test-VfwCodecs {
                 elseif ($criticalVfwDlls -contains $stockDll) { $manual += ($name + ' -> ' + $stockDll + ' (not found in ' + $view.SysDir + ')'); $manualDlls += $stockDll }
                 else { $legacyAbsent += ($name + ' (' + $stockDll + ' not shipped in this Windows)') }
             }
+        }
+        # Entries other software added under its own name (VIDC.MJPG, VIDC.H264
+        # and the like). One whose file still exists is listed and left alone.
+        # One whose file is gone is a leftover of removed software: Windows
+        # still offers that codec to programs, and loading it fails.
+        $foreignKept = @()
+        $foreignDead = @()
+        foreach ($lower in @($present.Keys | Sort-Object)) {
+            if ($expectedVfw.Contains($lower)) { continue }
+            $value = $present[$lower]
+            if (-not $value) { continue }
+            $label = $presentNames[$lower] + '=' + $value
+            if (Test-CodecFilePresent $value $view.SysDir) { $foreignKept += $label }
+            else { $foreignDead += @{ Name = $presentNames[$lower]; Value = $value; Label = $label } }
+        }
+        foreach ($l in $foreignKept) { Write-ToolLog ('    non-stock entry, file exists: ' + $l) }
+        foreach ($d in $foreignDead) { Write-ToolLog ('    non-stock entry, file missing: ' + $d.Label) }
+        if ($foreignKept.Count -gt 0) { Add-Finding ('B-' + $view.Name) 'INFO' ('Codec entries added by other software whose file exists, left as is: ' + ($foreignKept -join ', ')) }
+        if ($foreignDead.Count -gt 0) {
+            $deadLabels = @($foreignDead | ForEach-Object { $_.Label })
+            $deadFiles = @($foreignDead | ForEach-Object { $_.Value } | Select-Object -Unique)
+            $deadPlan = @(('reg export "' + $key + '" (backup)')) + ($foreignDead | ForEach-Object { 'reg delete ' + $key + ' /v ' + $_.Name + ' (points at ' + $_.Value + ', file missing)' })
+            $deadAction = {
+                param($Ctx)
+                $file = Backup-RegKey $Ctx.Key ('B-Drivers32-leftovers-' + $Ctx.View)
+                foreach ($item in $Ctx.List) { Remove-RegValueWithUndo $Ctx.Key $item.Name $file }
+                $script:AppliedAreas['B'] = $true
+            }
+            $many = ($foreignDead.Count -ne 1)
+            Add-Finding ('B-' + $view.Name) 'FIX' ('Remove ' + $foreignDead.Count + ' codec entr' + $(if ($many) { 'ies' } else { 'y' }) + ' in the ' + $view.Name + ' Drivers32 list that point' + $(if ($many) { '' } else { 's' }) + ' at a file that no longer exists: ' + ($deadLabels -join ', ') + '.') $deadPlan $deadAction @{ Key = $key; List = $foreignDead; View = $view.Name } -Human ('The Windows video codec list (' + $view.Name + ' programs) still names codecs of software that is no longer installed (' + ($deadFiles -join ', ') + '). Windows keeps offering them to programs although the files are gone.') -Fix ('Remove the ' + $foreignDead.Count + ' leftover entr' + $(if ($many) { 'ies' } else { 'y' }) + ' (only the list entries; no file is deleted).')
         }
         foreach ($line in $planLines) { Write-ToolLog ('    missing or broken: ' + $line) }
         if ($legacyAbsent.Count -gt 0) { Write-ToolLog ('    legacy codec absent together with its DLL, not damage: ' + ($legacyAbsent -join ', ')) }
@@ -2533,6 +2594,7 @@ $script:formatProbeMjpgFrames = 0
 $script:formatProbeRawFrames = 0
 $script:formatProbeRows = 0
 $script:formatProbeRowResults = @()
+$script:formatProbeOffered = @()
 $script:formatProbeVerdict = 'not-run'
 $script:formatProbeRowText = ''
 $script:reopenCycleFrames = @()
@@ -2657,6 +2719,7 @@ Run-Step 'DelanCam1 format probe' {
         try { $listCapture.Dispose() } catch {}
         $listCapture = $null
         $script:formatProbePerformed = $true
+        $script:formatProbeOffered = @($supported | ForEach-Object { Get-ProbeLabel $_ })
 
         $lines.Add("Formats offered by the device: $($supported.Count). Capture window per probed format: ${probeSeconds}s.")
         $lines.Add('')
