@@ -26,35 +26,21 @@ if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "DEL
 
 if "%DELAN_ELEVATED%"=="1" goto run
 
-echo ============================================================
-echo        Delanclip DelanCam1 Fix Tool v%DELAN_VERSION%
-echo ============================================================
+rem An ESC character made at run time, so this file stays plain ASCII. The
+rem Windows 10 and 11 console understands the colour codes built with it.
+for /f %%a in ('echo prompt $E ^| cmd') do set "DELAN_ESC=%%a"
 echo.
-echo This tool checks your PC and DelanCam1 the way Delanclip Support does,
-echo then repairs the Windows settings that can stop OpenTrack or AITrack
-echo from opening the camera.
+echo Delanclip DelanCam1 Fix Tool v%DELAN_VERSION% (by Delan Engineering Ltd, UK)
 echo.
-echo How it works:
-echo  1. It collects information about Windows, the camera and the USB
-echo     connection and briefly opens the camera to test its picture
-echo     (1 to 2 minutes). No image or video is saved.
-echo  2. It tells you in plain words what it found. Nothing is changed
-echo     until you answer Y to "Repair now?".
-echo  3. Before any change, a backup with an UNDO script is saved, so
-echo     everything can be put back with one click.
-echo  4. Everything, including a report ZIP for Delanclip Support, lands in
-echo     the DELANCLIP folder on your Desktop, which opens by itself at
-echo     the end.
+echo %DELAN_ESC%[38;5;208mPLEASE READ BEFORE YOU CONTINUE%DELAN_ESC%[0m
 echo.
-echo It deletes no files, installs nothing and never connects to the internet.
+echo   1. Keep DelanCam1 plugged in.
+echo   2. Close every app that uses the camera (OpenTrack, OBS, Teams, Discord).
+echo   3. When Windows asks for permission, answer Yes.
 echo.
-echo If Windows shows "Smart App Control blocked a file", close that message,
-echo right-click DelanCam1-FixTool.cmd and choose "Run as administrator".
-echo.
-echo Before you continue: keep DelanCam1 connected and close apps that use
-echo the camera (Windows Camera, OBS, Teams, Discord, OpenTrack, AITrack).
-echo.
-echo Windows will now ask for permission to make changes. Please answer Yes.
+echo The tool checks your PC first and changes nothing until you press Y.
+echo Every change is backed up and can be undone.
+echo It saves no camera image and never connects to the internet.
 echo.
 echo Press any key to continue.
 pause >nul
@@ -4227,7 +4213,7 @@ try {
     Write-ToolLog ('Started: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz') + '   Mode: ' + $mode + '   Administrator: ' + $isAdmin + '   User: ' + [Environment]::UserName)
     Write-ToolLog ('Windows build: ' + [Environment]::OSVersion.Version.ToString() + '   64-bit OS: ' + [Environment]::Is64BitOperatingSystem)
     Write-ToolLog ('Log: ' + $script:LogPath)
-    Write-Host ('Delanclip DelanCam1 Fix Tool v' + $toolVersion) -ForegroundColor Cyan
+    Write-Host ('Delanclip DelanCam1 Fix Tool v' + $toolVersion + ' (by Delan Engineering Ltd, UK)') -ForegroundColor Cyan
     if (-not $isAdmin -and $mode -ne 'check') {
         Write-Screen 'Administrator permission was not given, so the tool can only check, not change anything.' 'Yellow'
         $mode = 'check'
