@@ -100,6 +100,7 @@ if "%RC%"=="1" (
     echo The tool could not finish.
     echo Please take a screenshot of this window and send it to Delanclip Support.
     echo.
+)
 rem "pause" prints its prompt in the Windows display language, so the tool
 rem prints its own English line and silences the built-in one.
 echo Press any key to close this window.
